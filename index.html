@@ -475,59 +475,77 @@ const FIELD_MAP = {
 };
 
 // ──── GOOGLE AUTH ────
-function initGoogleAuth() {
-  tokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: CLIENT_ID,
-    scope: SCOPES.join(' '),
-    callback: (resp) => {
-      if (resp.access_token) {
-        accessToken = resp.access_token;
-        handleAuthSuccess();
+  const TOKEN_KEY  = 'pf_gtoken';
+  const EXPIRY_KEY = 'pf_gexpiry';
+  const TOKEN_TTL  = 3500 * 1000;
+  function initGoogleAuth() {
+    tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_ID,
+      scope: SCOPES.join(' '),
+      prompt: '',
+      callback: (resp) => {
+        if (resp.access_token) {
+          accessToken = resp.access_token;
+          localStorage.setItem(TOKEN_KEY, resp.access_token);
+          localStorage.setItem(EXPIRY_KEY, Date.now() + TOKEN_TTL);
+          handleAuthSuccess();
+          scheduleTokenRenewal();
+        } else { showLoginScreen(); }
       }
-    }
-  });
-}
-
-function login() {
-  tokenClient.requestAccessToken();
-}
-
-function logout() {
-  accessToken = null;
-  document.getElementById('mainApp').style.display = 'none';
-  document.getElementById('loginScreen').style.display = 'flex';
-  google.accounts.id.renderButton(document.getElementById('loginDiv'), {
-    theme: 'dark',
-    size: 'large',
-    text: 'signin_with'
-  });
-}
-
-function handleAuthSuccess() {
-  document.getElementById('loginScreen').style.display = 'none';
-  document.getElementById('mainApp').style.display = 'block';
-  loadSheetData();
-}
-
-window.onload = function() {
-  gapi.load('client', () => {
-    gapi.client.setApiKey('');
-  });
-  
-  initGoogleAuth();
-  
-  const div = document.getElementById('loginDiv');
-  if (div) {
-    const btn = document.createElement('button');
-    btn.className = 'btn btn-accent';
-    btn.textContent = '🔐 Conectar com Google';
-    btn.style.width = '100%';
-    btn.onclick = login;
-    div.appendChild(btn);
+    });
   }
-};
+  function login() { tokenClient.requestAccessToken({ prompt: 'select_account' }); }
+  function logout() {
+    accessToken = null;
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(EXPIRY_KEY);
+    showLoginScreen();
+  }
+  function showLoginScreen() {
+    document.getElementById('mainApp').style.display = 'none';
+    document.getElementById('loginScreen').style.display = 'flex';
+  }
+  function scheduleTokenRenewal() {
+    const expiry = parseInt(localStorage.getItem(EXPIRY_KEY) || '0');
+    const delay = Math.max(expiry - Date.now() - 60000, 10000);
+    setTimeout(() => { tokenClient.requestAccessToken({ prompt: '' }); }, delay);
+  }
+  function tryRestoreSession() {
+    const savedToken = localStorage.getItem(TOKEN_KEY);
+    const savedExpiry = parseInt(localStorage.getItem(EXPIRY_KEY) || '0');
+    if (savedToken && savedExpiry > Date.now()) {
+      accessToken = savedToken;
+      handleAuthSuccess();
+      scheduleTokenRenewal();
+      return true;
+    } else if (savedToken) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(EXPIRY_KEY);
+      try { tokenClient.requestAccessToken({ prompt: '' }); } catch(e) { showLoginScreen(); }
+    }
+    return false;
+  }
+  function handleAuthSuccess() {
+    document.getElementById('loginScreen').style.display = 'none';
+    document.getElementById('mainApp').style.display = 'block';
+    loadSheetData();
+  }
+  window.onload = function() {
+    gapi.load('client', () => { gapi.client.setApiKey(''); });
+    initGoogleAuth();
+    const div = document.getElementById('loginDiv');
+    if (div) {
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-accent';
+      btn.textContent = '🔐 Conectar com Google';
+      btn.style.width = '100%';
+      btn.onclick = login;
+      div.appendChild(btn);
+    }
+    tryRestoreSession();
+  };
 
-// ──── SHEET API ────
+  // ──── SHEET API ────
 async function loadSheetData() {
   try {
     document.getElementById('dashSub').textContent = 'Carregando dados...';
